@@ -50,8 +50,9 @@
 - **A8 버튼** (`scripts/presets/presets.ts`): 차 `30분 / 45분 / 1시간 / 1시간30분`(이하), 셔틀 `500m / 1km / 2km`(이하), `minJongno5ga` 는 기존 `minutes`.
 - **A9 사본 전파**: 진입가 구간 사본(`price.ts`)은 원본 속성을 통째로 복사해 자동으로 따라온다. 교통 사본(`transit` `copyRow`)은 허용 키만 복사하므로
   `COMMUTE_KEYS` 를 허용 목록에 더한다. TOP9 사본은 lead50 키만 복사하는 설계라 붙지 않는다(교통 속성과 같은 처지 — 기존 결정 유지).
-- **A10 실행 순서**: `lead50/run.ts`(top9·price·presets 자동) → **`commute/run.ts`** → `transit/run.ts` → `presets/run.ts`.
-  `commute` 를 `transit` 앞에 두는 이유: 교통 사본이 만들 때 원본 속성을 복사한다(A9). lead50 갱신은 원본 속성을 다시 만들므로 commute 도 다시 돌린다.
+- **A10 실행 순서**: `lead50/run.ts`(top9·price·presets 자동) → **`commute/run.ts`** → `lead50/price.ts` → `transit/run.ts` → `presets/run.ts`.
+  진입가 구간 사본과 교통 사본은 만들 때 원본 속성을 복사하므로(A9) commute 뒤에 다시 만든다. lead50 의 `mergeFeature` 는 자기 키가 아닌
+  속성을 보존해서 lead50 갱신이 출퇴근 값을 지우지는 않는다 — commute 를 다시 돌리는 이유는 새로 들어온 단지에 값을 붙이기 위해서다.
 
 ### 데이터 흐름
 
