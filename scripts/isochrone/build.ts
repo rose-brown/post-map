@@ -2,7 +2,7 @@
  * 등시선 레이어의 순수 함수. I/O 없음 — tests/isochrone.test.ts 가 직접 돌린다.
  * 면 시간 = min(도보 + 역까지 초), 도보는 transit 의 walkSeconds·WALK_LIMIT_M 를 그대로 쓴다.
  */
-import { area, distance, isobands, pointGrid, simplify, truncate } from '@turf/turf'
+import { area, booleanPointInPolygon, distance, isobands, pointGrid, simplify, truncate } from '@turf/turf'
 import type { Feature, FeatureCollection, MultiPolygon, Point } from 'geojson'
 import { STOP_PREFIX, WALK_LIMIT_M, baseName, coord, walkSeconds } from '../transit/build.ts'
 import type { Stop } from '../transit/build.ts'
@@ -97,6 +97,63 @@ export function gridMinutes(
   return grid as FeatureCollection<Point, { min: number }>
 }
 
+/* ---------- 고리 다시 묶기 ---------- */
+
+type Ring = number[][]
+const signedArea = (r: Ring) => {
+  let a = 0
+  for (let i = 1; i < r.length; i++) a += r[i - 1][0] * r[i][1] - r[i][0] * r[i - 1][1]
+  return a / 2
+}
+const ringBox = (r: Ring) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const [x, y] of r) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y) }
+  return [x0, y0, x1, y1]
+}
+/** b 가 a 안에 있나. 고리끼리 한 점에서 맞닿을 수 있어 꼭짓점 몇 개의 안·밖 다수결로 본다. */
+function ringInside(b: Ring, a: Ring): boolean {
+  const poly = { type: 'Polygon' as const, coordinates: [a] }
+  const step = Math.max(1, Math.floor((b.length - 1) / 7))
+  let inside = 0, outside = 0
+  for (let i = 0; i < b.length - 1; i += step) {
+    const p = b[i]
+    if (booleanPointInPolygon(p, poly, { ignoreBoundary: true })) inside++
+    else if (!booleanPointInPolygon(p, poly)) outside++
+  }
+  return inside > outside
+}
+
+/**
+ * turf isobands 는 구멍을 엉뚱한 폴리곤에 붙인다 — 그러면 바깥 띠의 껍질이 안쪽 띠를 덮는다
+ * (2026-12-09 시청 80~90분 띠가 시청역을 덮었다). 고리를 전부 풀어 포함 깊이로 다시 묶는다:
+ * 짝수 깊이 = 껍질(반시계), 홀수 = 바로 바깥 껍질의 구멍(시계). MapLibre 는 감기 방향으로 껍질·구멍을 가른다.
+ */
+export function renest(coords: MultiPolygon['coordinates']): MultiPolygon['coordinates'] {
+  const rings = coords.flat().filter((r) => r.length >= 4)
+  const boxes = rings.map(ringBox)
+  const areas = rings.map((r) => Math.abs(signedArea(r)))
+  const parents: number[][] = rings.map((b, j) => {
+    const out: number[] = []
+    rings.forEach((a, i) => {
+      if (i === j || areas[i] <= areas[j]) return
+      const [ax0, ay0, ax1, ay1] = boxes[i], [bx0, by0, bx1, by1] = boxes[j]
+      if (bx0 < ax0 || by0 < ay0 || bx1 > ax1 || by1 > ay1) return
+      if (ringInside(b, a)) out.push(i)
+    })
+    return out
+  })
+  const orient = (r: Ring, ccw: boolean) => ((signedArea(r) > 0) === ccw ? r : [...r].reverse())
+  const shells = new Map<number, Ring[]>()
+  rings.forEach((r, j) => { if (parents[j].length % 2 === 0) shells.set(j, [orient(r, true)]) })
+  rings.forEach((r, j) => {
+    const depth = parents[j].length
+    if (depth % 2 === 0) return
+    const parent = parents[j].find((i) => parents[i].length === depth - 1)
+    if (parent !== undefined) shells.get(parent)!.push(orient(r, false))
+  })
+  return [...shells.values()]
+}
+
 /* ---------- 행 만들기 ---------- */
 
 /** 10분 띠 하나당 MultiPolygon 한 행. 빈 띠는 버린다. */
@@ -108,7 +165,8 @@ export function bandRows(
   bands.features.forEach((f, i) => {
     const lo = BAND_BREAKS[i], hi = BAND_BREAKS[i + 1]
     if (f.geometry.coordinates.length === 0) return
-    const g = truncate(simplify(f as Feature<MultiPolygon>, { tolerance: 0.0003 }), { precision: 6 })
+    const nested: Feature<MultiPolygon> = { ...f, geometry: { type: 'MultiPolygon', coordinates: renest(f.geometry.coordinates) } }
+    const g = truncate(simplify(nested, { tolerance: 0.0003 }), { precision: 6 })
     // 폴리곤 조각마다 면적을 재서 실 같은 조각만 버린다. 큰 띠 안에도 섞여 있다.
     const parts = (g.geometry.coordinates as MultiPolygon['coordinates'])
       .filter((poly) => area({ type: 'Polygon', coordinates: poly }) >= MIN_BAND_AREA_M2)

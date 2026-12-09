@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { area, booleanPointInPolygon, destination } from '@turf/turf'
 import type { MultiPolygon, Polygon } from 'geojson'
 import {
-  MIN_BAND_AREA_M2, PALETTE, bandRows, buildStationIndex, cellSeconds, gridMinutes, reachBbox, reachable, stationRows,
+  MIN_BAND_AREA_M2, PALETTE, bandRows, buildStationIndex, cellSeconds, gridMinutes, reachBbox, reachable, renest, stationRows,
 } from '../scripts/isochrone/build.ts'
 import { walkSeconds } from '../scripts/transit/build.ts'
 import type { Stop } from '../scripts/transit/build.ts'
@@ -81,5 +81,27 @@ test('bandRows: 큰 띠 안의 실 같은 조각도 폴리곤 단위로 버린�
     for (const poly of (r.geometry as MultiPolygon).coordinates) {
       assert.ok(area({ type: 'Polygon', coordinates: poly }) >= MIN_BAND_AREA_M2, `${r.title} 조각이 너무 작다`)
     }
+  }
+})
+
+test('renest: 엉뚱한 폴리곤에 붙은 구멍을 자기를 감싼 껍질로 옮기고 감기 방향을 맞춘다', () => {
+  const sq = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+  const big = sq(0, 0, 10, 10)
+  const hole = sq(4, 4, 6, 6)
+  const island = sq(4.5, 4.5, 5.5, 5.5) // 구멍 안의 섬 — 다시 껍질
+  const far = sq(20, 0, 22, 2)
+  // isobands 처럼 구멍이 멀리 있는 폴리곤에 붙어 있다
+  const out = renest([[big], [far, hole], [island]])
+  const mp: MultiPolygon = { type: 'MultiPolygon', coordinates: out }
+  const inside = (p: [number, number]) => out.some((poly) => booleanPointInPolygon(p, { type: 'Polygon', coordinates: poly }))
+  assert.equal(inside([4.2, 4.2]), false, '구멍 안')
+  assert.equal(inside([5, 5]), true, '섬')
+  assert.equal(inside([1, 1]), true)
+  assert.equal(inside([21, 1]), true)
+  assert.equal(out.length, 3)
+  const signed = (r: number[][]) => r.slice(1).reduce((a, p, i) => a + (r[i][0] * p[1] - p[0] * r[i][1]), 0)
+  for (const poly of mp.coordinates) {
+    assert.ok(signed(poly[0]) > 0, '껍질은 반시계')
+    for (const h of poly.slice(1)) assert.ok(signed(h) < 0, '구멍은 시계')
   }
 })
