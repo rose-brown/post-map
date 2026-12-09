@@ -35,6 +35,7 @@ node scripts/lead50/top9.ts <projectId> [--dry-run]   # TOP9 사본만 다시 �
 node scripts/lead50/price.ts <projectId> [--dry-run]  # 진입가 구간 레이어 6개 (3/5/6.5/8/12억) + 원본의 entryPrice·ageYears. 거래 블록에서 계산, run.ts 가 끝에서 자동으로 부른다
 node scripts/presets/run.ts <projectId> [--dry-run]   # 필터 버튼 값을 모든 레이어 스키마에 (lead50 run.ts 가 끝에서 부른다, transit 뒤에는 수동). 실행 뒤 앱 탭은 새로고침
 node scripts/transit/run.ts <projectId> <GTFS_DataSet 경로> [--dry-run]   # 지하철 호선 24(역만) + 역세권·선릉/여의도/시청 30분·1시간 레이어. lead50 갱신 뒤 다시 돌린다. 스펙 docs/superpowers/specs/2026-09-29-transit-layers-design.md
+node scripts/isochrone/run.ts <projectId> <GTFS_DataSet 경로> [--dry-run]   # 역삼·여의도·시청 등시선 잠긴 레이어 3개. 독립 실행. 스펙 docs/superpowers/specs/2026-12-09-isochrone-layers-design.md
 ```
 
 스크립트 순서: `lead50/run.ts` 는 끝에서 `top9 → price → presets` 를 알아서 부른다. `price.ts` 만 따로 돌렸으면 `top9.ts`(사본에 새 속성 전달) → `presets/run.ts` 순으로 잇고,
