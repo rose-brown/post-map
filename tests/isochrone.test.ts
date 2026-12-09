@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { booleanPointInPolygon, destination } from '@turf/turf'
+import { area, booleanPointInPolygon, destination } from '@turf/turf'
 import type { MultiPolygon, Polygon } from 'geojson'
 import {
-  PALETTE, bandRows, buildStationIndex, cellSeconds, gridMinutes, reachBbox, reachable, stationRows,
+  MIN_BAND_AREA_M2, PALETTE, bandRows, buildStationIndex, cellSeconds, gridMinutes, reachBbox, reachable, stationRows,
 } from '../scripts/isochrone/build.ts'
 import { walkSeconds } from '../scripts/transit/build.ts'
 import type { Stop } from '../scripts/transit/build.ts'
@@ -65,5 +65,21 @@ test('bandRows: 역 하나 주변 → 0~10…30~40분 띠, 2km 밖은 칠하지 
   assert.equal(rows[0].id, 'ftr_iso_ys_band_0')
   const far = destination([127.0364, 37.5007], 2.3, 0, { units: 'kilometers' })
   assert.ok(rows.every((r) => !booleanPointInPolygon(far, r.geometry as Polygon | MultiPolygon)))
-  assert.ok(JSON.stringify(rows[0].geometry).match(/\.\d{7,}/) === null)
+  assert.ok(rows.every((r) => JSON.stringify(r.geometry).match(/\.\d{7,}/) === null))
+})
+
+test('bandRows: 큰 띠 안의 실 같은 조각도 폴리곤 단위로 버린다', () => {
+  const t = { name: '시청', code: 'ch' }
+  const b = at([127.0, 37.5], 3.0, 90)
+  const st = [
+    { stop: s('RS_ACC1_S-1-A', 'A', 127.0, 37.5), seconds: 2400 },
+    { stop: s('RS_ACC1_S-1-B', 'B', b[0], b[1]), seconds: 4300 },
+  ]
+  const rows = bandRows(gridMinutes(reachBbox(st), 0.2, buildStationIndex(st)), t, 'L', 'P', 'now')
+  assert.ok(rows.length > 0)
+  for (const r of rows) {
+    for (const poly of (r.geometry as MultiPolygon).coordinates) {
+      assert.ok(area({ type: 'Polygon', coordinates: poly }) >= MIN_BAND_AREA_M2, `${r.title} 조각이 너무 작다`)
+    }
+  }
 })

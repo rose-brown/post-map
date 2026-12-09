@@ -14,8 +14,8 @@ export const MAX_MIN = 90
 export const CELL_KM = 0.2
 /** 2km 안에 역이 없는 칸 — 어떤 띠에도 들지 않는 큰 값. */
 export const NO_VALUE = 9999
-/** NO_VALUE 칸과 맞닿은 가장자리에 생기는 실 같은 조각을 띠째 버리는 면적(㎡). */
-const MIN_BAND_AREA_M2 = 5000
+/** NO_VALUE 칸과 맞닿은 가장자리에 생기는 실 같은 조각(폴리곤 단위)을 버리는 면적(㎡). */
+export const MIN_BAND_AREA_M2 = 5000
 
 /** 가까운 띠부터 9색. */
 export const PALETTE: string[] = ['#081d58', '#253494', '#225ea8', '#1d91c0', '#41b6c4', '#7fcdbb', '#a8dcb5', '#d4eeb3', '#f0f9c0']
@@ -109,13 +109,16 @@ export function bandRows(
     const lo = BAND_BREAKS[i], hi = BAND_BREAKS[i + 1]
     if (f.geometry.coordinates.length === 0) return
     const g = truncate(simplify(f as Feature<MultiPolygon>, { tolerance: 0.0003 }), { precision: 6 })
-    if (g.geometry.coordinates.length === 0 || area(g) < MIN_BAND_AREA_M2) return
+    // 폴리곤 조각마다 면적을 재서 실 같은 조각만 버린다. 큰 띠 안에도 섞여 있다.
+    const parts = (g.geometry.coordinates as MultiPolygon['coordinates'])
+      .filter((poly) => area({ type: 'Polygon', coordinates: poly }) >= MIN_BAND_AREA_M2)
+    if (parts.length === 0) return
     rows.push({
       id: `ftr_iso_${t.code}_band_${lo}`,
       project_id: projectId,
       layer_id: layerId,
       parent_id: null,
-      geometry: g.geometry as MultiPolygon,
+      geometry: { type: 'MultiPolygon', coordinates: parts },
       title: `${t.name} ${lo}~${hi}분`,
       properties: { color: PALETTE[i] },
       blocks: [],
