@@ -1,0 +1,69 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { booleanPointInPolygon, destination } from '@turf/turf'
+import type { MultiPolygon, Polygon } from 'geojson'
+import {
+  PALETTE, bandRows, buildStationIndex, cellSeconds, gridMinutes, reachBbox, reachable, stationRows,
+} from '../scripts/isochrone/build.ts'
+import { walkSeconds } from '../scripts/transit/build.ts'
+import type { Stop } from '../scripts/transit/build.ts'
+
+const s = (id: string, name: string, lng: number, lat: number): Stop => ({ id, name, lng, lat })
+const at = (o: [number, number], km: number, bearing: number) =>
+  destination(o, km, bearing, { units: 'kilometers' }).geometry.coordinates as [number, number]
+
+test('cellSeconds: 도보 + 역 최소, 2km 밖 역은 무시', () => {
+  const a = s('RS_ACC1_S-1-A', '가', 127.0, 37.5)
+  const idx = buildStationIndex([{ stop: a, seconds: 300 }])
+  const p = at([127.0, 37.5], 0.72, 90)
+  assert.equal(Math.round(cellSeconds(p, idx)!), Math.round(300 + walkSeconds(720)))
+  assert.equal(cellSeconds(at([127.0, 37.5], 2.5, 90), idx), undefined)
+})
+
+test('cellSeconds: 두 역 중 합이 작은 쪽', () => {
+  // 지점 p 에서 가까운 역(0m, 1800s) vs 먼 역(1500m, 0s) → 0 + walkSeconds(1500)
+  const origin: [number, number] = [127.0, 37.5]
+  const p = at(origin, 1.5, 0)
+  const nearSlow = s('RS_ACC1_S-1-N', '가까운데 느림', p[0], p[1])
+  const farFast = s('RS_ACC1_S-1-F', '먼데 빠름', origin[0], origin[1])
+  const idx = buildStationIndex([{ stop: nearSlow, seconds: 1800 }, { stop: farFast, seconds: 0 }])
+  assert.ok(Math.abs(cellSeconds(p, idx)! - walkSeconds(1500)) < 1)
+})
+
+test('reachable: 90분 초과 역 제외', () => {
+  const a = s('RS_ACC1_S-1-A', 'a', 0, 0), b = s('RS_ACC1_S-1-B', 'b', 0, 0)
+  const r = reachable([a, b], new Map([['RS_ACC1_S-1-A', 5399], ['RS_ACC1_S-1-B', 5401]]))
+  assert.deepEqual(r.map((x) => x.stop.id), ['RS_ACC1_S-1-A'])
+})
+
+test('stationRows: 이름 합치기·최솟값·제목·90분 컷·id 안정', () => {
+  const t = { name: '시청', code: 'ch' }
+  const st = [
+    { stop: s('RS_ACC1_S-1-0151', '시청(1호선)', 126.977, 37.5655), seconds: 0 },
+    { stop: s('RS_ACC1_S-1-0201', '시청(2호선)', 126.975, 37.5636), seconds: 30 },
+    { stop: s('RS_ACC1_S-1-0222', '강남', 127.0276, 37.4979), seconds: 1500 },
+    { stop: s('RS_ACC1_S-1-0999', '먼역', 127.5, 37.4), seconds: 5401 },
+  ]
+  const rows = stationRows(st, t, 'L', 'P', 'now')
+  assert.deepEqual(rows.map((r) => r.title).sort(), ['강남 25분', '시청 0분'])
+  assert.deepEqual(rows.find((r) => r.title === '시청 0분')!.properties, {})
+  assert.deepEqual(stationRows(st, t, 'L', 'P', 'later').map((r) => r.id), rows.map((r) => r.id))
+  assert.ok(rows.every((r) => r.id.startsWith('ftr_iso_ch_stn_') && r.layer_id === 'L'))
+  // 최소 역이 바뀌어도 id 유지
+  const swapped = [{ ...st[0], seconds: 100 }, st[1], st[2]]
+  assert.equal(stationRows(swapped, t, 'L', 'P', 'now').find((r) => r.title.startsWith('시청'))!.id,
+    rows.find((r) => r.title === '시청 0분')!.id)
+})
+
+test('bandRows: 역 하나 주변 → 0~10…30~40분 띠, 2km 밖은 칠하지 않음', () => {
+  const t = { name: '역삼', code: 'ys' }
+  const st = [{ stop: s('RS_ACC1_S-1-0221', '역삼', 127.0364, 37.5007), seconds: 0 }]
+  const idx = buildStationIndex(st)
+  const rows = bandRows(gridMinutes(reachBbox(st), 0.1, idx), t, 'L', 'P', 'now')
+  assert.deepEqual(rows.map((r) => r.title), ['역삼 0~10분', '역삼 10~20분', '역삼 20~30분', '역삼 30~40분'])
+  assert.equal(rows[0].properties.color, PALETTE[0])
+  assert.equal(rows[0].id, 'ftr_iso_ys_band_0')
+  const far = destination([127.0364, 37.5007], 2.3, 0, { units: 'kilometers' })
+  assert.ok(rows.every((r) => !booleanPointInPolygon(far, r.geometry as Polygon | MultiPolygon)))
+  assert.ok(JSON.stringify(rows[0].geometry).match(/\.\d{7,}/) === null)
+})

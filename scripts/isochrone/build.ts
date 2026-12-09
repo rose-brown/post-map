@@ -1,0 +1,164 @@
+/**
+ * 등시선 레이어의 순수 함수. I/O 없음 — tests/isochrone.test.ts 가 직접 돌린다.
+ * 면 시간 = min(도보 + 역까지 초), 도보는 transit 의 walkSeconds·WALK_LIMIT_M 를 그대로 쓴다.
+ */
+import { area, distance, isobands, pointGrid, simplify, truncate } from '@turf/turf'
+import type { Feature, FeatureCollection, MultiPolygon, Point } from 'geojson'
+import { STOP_PREFIX, WALK_LIMIT_M, baseName, coord, walkSeconds } from '../transit/build.ts'
+import type { Stop } from '../transit/build.ts'
+import type { FeatureRow } from '../../src/db/mappers.ts'
+import type { IsoTarget } from './targets.ts'
+
+export const BAND_BREAKS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90]
+export const MAX_MIN = 90
+export const CELL_KM = 0.2
+/** 2km 안에 역이 없는 칸 — 어떤 띠에도 들지 않는 큰 값. */
+export const NO_VALUE = 9999
+/** NO_VALUE 칸과 맞닿은 가장자리에 생기는 실 같은 조각을 띠째 버리는 면적(㎡). */
+const MIN_BAND_AREA_M2 = 5000
+
+/** 가까운 띠부터 9색. */
+export const PALETTE: string[] = ['#081d58', '#253494', '#225ea8', '#1d91c0', '#41b6c4', '#7fcdbb', '#a8dcb5', '#d4eeb3', '#f0f9c0']
+
+export const isoLayerName = (t: IsoTarget) => `${t.name}까지 지하철 소요시간`
+
+export interface TimedStop { stop: Stop; seconds: number }
+
+/** 90분 이하로 닿는 역만. */
+export const reachable = (stops: Stop[], toTarget: Map<string, number>): TimedStop[] => {
+  const out: TimedStop[] = []
+  for (const stop of stops) {
+    const seconds = toTarget.get(stop.id)
+    if (seconds !== undefined && seconds / 60 <= MAX_MIN) out.push({ stop, seconds })
+  }
+  return out
+}
+
+/* ---------- 공간 색인 (약 2km 버킷) ---------- */
+
+const LAT_STEP = 0.018
+const LNG_STEP = 0.0227
+
+export type StationIndex = Map<string, TimedStop[]>
+
+const bucket = (lng: number, lat: number): [number, number] => [Math.floor(lng / LNG_STEP), Math.floor(lat / LAT_STEP)]
+
+export function buildStationIndex(stations: TimedStop[]): StationIndex {
+  const index: StationIndex = new Map()
+  for (const s of stations) {
+    const [bx, by] = bucket(s.stop.lng, s.stop.lat)
+    const key = `${bx},${by}`
+    const list = index.get(key)
+    if (list) list.push(s)
+    else index.set(key, [s])
+  }
+  return index
+}
+
+/** 한 지점의 소요 초. 2km 안 역이 없으면 undefined. */
+export function cellSeconds(point: [number, number], index: StationIndex): number | undefined {
+  const [bx, by] = bucket(point[0], point[1])
+  let best: number | undefined
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const list = index.get(`${bx + dx},${by + dy}`)
+      if (!list) continue
+      for (const s of list) {
+        const m = distance(point, [s.stop.lng, s.stop.lat], { units: 'kilometers' }) * 1000
+        if (m > WALK_LIMIT_M) continue
+        const sec = walkSeconds(m) + s.seconds
+        if (best === undefined || sec < best) best = sec
+      }
+    }
+  }
+  return best
+}
+
+/** 역 bbox + 사방 2km. */
+export function reachBbox(stations: TimedStop[]): [number, number, number, number] {
+  let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity
+  for (const { stop } of stations) {
+    minLng = Math.min(minLng, stop.lng); maxLng = Math.max(maxLng, stop.lng)
+    minLat = Math.min(minLat, stop.lat); maxLat = Math.max(maxLat, stop.lat)
+  }
+  const padLat = WALK_LIMIT_M / 1000 / 111.32
+  const padLng = padLat / Math.cos(((minLat + maxLat) / 2) * Math.PI / 180)
+  return [minLng - padLng, minLat - padLat, maxLng + padLng, maxLat + padLat]
+}
+
+export function gridMinutes(
+  box: [number, number, number, number], cellKm: number, index: StationIndex,
+): FeatureCollection<Point, { min: number }> {
+  const grid = pointGrid(box, cellKm, { units: 'kilometers' }) as FeatureCollection<Point, { min?: number }>
+  for (const f of grid.features) {
+    const sec = cellSeconds(f.geometry.coordinates as [number, number], index)
+    f.properties = { min: sec === undefined ? NO_VALUE : sec / 60 }
+  }
+  return grid as FeatureCollection<Point, { min: number }>
+}
+
+/* ---------- 행 만들기 ---------- */
+
+/** 10분 띠 하나당 MultiPolygon 한 행. 빈 띠는 버린다. */
+export function bandRows(
+  grid: FeatureCollection<Point, { min: number }>, t: IsoTarget, layerId: string, projectId: string, now: string,
+): FeatureRow[] {
+  const bands = isobands(grid, BAND_BREAKS, { zProperty: 'min' })
+  const rows: FeatureRow[] = []
+  bands.features.forEach((f, i) => {
+    const lo = BAND_BREAKS[i], hi = BAND_BREAKS[i + 1]
+    if (f.geometry.coordinates.length === 0) return
+    const g = truncate(simplify(f as Feature<MultiPolygon>, { tolerance: 0.0003 }), { precision: 6 })
+    if (g.geometry.coordinates.length === 0 || area(g) < MIN_BAND_AREA_M2) return
+    rows.push({
+      id: `ftr_iso_${t.code}_band_${lo}`,
+      project_id: projectId,
+      layer_id: layerId,
+      parent_id: null,
+      geometry: g.geometry as MultiPolygon,
+      title: `${t.name} ${lo}~${hi}분`,
+      properties: { color: PALETTE[i] },
+      blocks: [],
+      derived_from: null,
+      created_at: now,
+      updated_at: now,
+    })
+  })
+  return rows
+}
+
+const round6 = (n: number) => Number(n.toFixed(6))
+
+/** 같은 이름(호선 괄호 뗀)의 역은 최소 초 하나로. id 는 이름 그룹의 사전순 첫 stop 기준이라 최소 역이 바뀌어도 유지. */
+export function stationRows(
+  stations: TimedStop[], t: IsoTarget, layerId: string, projectId: string, now: string,
+): FeatureRow[] {
+  const groups = new Map<string, TimedStop[]>()
+  for (const s of stations) {
+    if (s.seconds / 60 > MAX_MIN) continue
+    const key = baseName(s.stop.name)
+    const g = groups.get(key)
+    if (g) g.push(s)
+    else groups.set(key, [s])
+  }
+  const rows: FeatureRow[] = []
+  for (const [name, list] of groups) {
+    const min = list.reduce((a, b) => (b.seconds < a.seconds ? b : a))
+    const first = list.map((s) => s.stop.id).sort()[0]
+    const [lng, lat] = coord(min.stop)
+    rows.push({
+      id: `ftr_iso_${t.code}_stn_${first.slice(STOP_PREFIX.length)}`,
+      project_id: projectId,
+      layer_id: layerId,
+      parent_id: null,
+      geometry: { type: 'Point', coordinates: [round6(lng), round6(lat)] },
+      title: `${name} ${Math.round(min.seconds / 60)}분`,
+      properties: {},
+      blocks: [],
+      derived_from: null,
+      created_at: now,
+      updated_at: now,
+    })
+  }
+  return rows
+}
