@@ -45,7 +45,7 @@ TOP9 사본에는 교통 속성이 원래 없다(소요시간 버튼이 안 뜬�
 목록 행 → 정보 페이지 편집·삭제, 레이어 패널 이름·색·삭제는 막지 않는다(스펙 R7). 설계 `docs/superpowers/specs/2026-12-09-isochrone-layers-design.md`, 기록 `docs/log/2026-12-09.md`.
 
 `npm test` 통과 · `npm run typecheck` 통과 · `npm run build` 통과.
-`main` 은 원격과 같다 (2026-09-30 `83c4726` 배포 성공).
+`main` 은 원격과 같다 (2026-12-09 등시선 레이어 merge·push).
 
 ---
 
