@@ -37,6 +37,7 @@ import { ringLabelPoints } from './rings'
 import { hasMarker, markerById, markerImageId, pinSvg } from './markers'
 import { DOT_RADIUS, dotRadius, pinScale, pointSizeRatios } from './pointSize'
 import { activeFilter, matches } from '../filter'
+import { lockedFeatureCollection, passesFilter } from '../lockedLayers'
 
 setWorkerUrl(maplibreWorkerUrl)
 
@@ -154,6 +155,36 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
         type: 'line',
         source: 'rings',
         paint: { 'line-color': ['get', 'color'], 'line-width': 1.5 },
+      })
+      // 잠긴 레이어(스크립트가 만든 등시선 띠·역)는 Terra Draw 가 아니라 이 소스가 그린다 (스펙 R1).
+      // 구멍 뚫린 MultiPolygon 을 Terra Draw 가 못 받고, 클릭을 가로채 밑의 단지를 못 누르게 하기 때문이다.
+      // 배경지도가 rings-fill 아래에 들어가므로 rings-line 뒤에 둬야 배경에 가려지지 않는다. 클릭 핸들러는 일부러 없다.
+      map.addSource('locked', { type: 'geojson', data: EMPTY })
+      map.addLayer({
+        id: 'locked-fill',
+        type: 'fill',
+        source: 'locked',
+        filter: ['==', ['geometry-type'], 'Polygon'], // MultiPolygon 도 'Polygon' 으로 본다
+        paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.35 },
+      })
+      map.addLayer({
+        id: 'locked-line',
+        type: 'line',
+        source: 'locked',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'line-color': ['get', 'color'], 'line-width': 1 },
+      })
+      map.addLayer({
+        id: 'locked-circle',
+        type: 'circle',
+        source: 'locked',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-color': ['get', 'color'],
+          'circle-radius': ['get', 'radius'],
+          'circle-stroke-color': '#fff',
+          'circle-stroke-width': 1,
+        },
       })
       map.addLayer({
         id: 'ring-labels',
@@ -387,7 +418,8 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
     const draw = drawRef.current
     if (!mapReady || !draw || !ready) return
 
-    const hidden = new Set(layers.filter((l) => !l.visible).map((l) => l.id))
+    // 잠긴 레이어는 `locked` 소스가 그린다(스펙 R1) — Terra Draw 에는 올리지 않는다.
+    const hidden = new Set(layers.filter((l) => !l.visible || l.locked).map((l) => l.id))
     // 필터에 걸린 도형은 숨긴 레이어와 같은 경로로 빠진다. 선택된 도형은 필터만 건너뛴다 (스펙 D7) —
     // 없으면 필터 중 새로 찍은 점이 finish → select 직후 이 이펙트에 지워진다. 레이어 숨김은 건너뛰지 않는다.
     const drawable = features.filter(
@@ -576,6 +608,7 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
     const source = map.getSource('pointLabels') as GeoJSONSource | undefined
     if (!source) return
     const layerOf = (id: string) => layers.find((l) => l.id === id)
+    const lockedIds = new Set(layers.filter((l) => l.locked).map((l) => l.id))
     source.setData({
       type: 'FeatureCollection',
       features: features
@@ -585,7 +618,8 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
             !f.derivedFrom &&
             !!f.title &&
             layerOf(f.layerId)?.visible !== false &&
-            (f.id === selectedId || matches(f, activeConditions)),
+            // 잠긴 레이어 역은 필터를 건너뛴다 — "세 곳이 같은 activeFilter" 규칙의 의도적 예외 (스펙 R4).
+            passesFilter(f, lockedIds, selectedId, activeConditions),
         )
         .map((f) => ({
           type: 'Feature' as const,
@@ -594,6 +628,15 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
         })),
     })
   }, [features, layers, mapReady, activeConditions, selectedId])
+
+  /* ---------------- 잠긴 레이어 그림 ---------------- */
+  // 필터와 무관하게 보이는 잠긴 레이어 전부를 그린다 (스펙 R4).
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady) return
+    const source = map.getSource('locked') as GeoJSONSource | undefined
+    source?.setData(lockedFeatureCollection(features, layers))
+  }, [features, layers, mapReady])
 
   /* ---------------- 아이콘·색 반영 ---------------- */
   // 스타일 콜백은 Terra Draw 가 들고 있는 properties 를 본다. 스토어만 고치면 다시 칠해지지 않는다.

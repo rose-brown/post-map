@@ -23,6 +23,7 @@ import {
   setActiveProject,
 } from '../db/repo'
 import { buildRings } from '../map/rings'
+import { drawTargetId } from '../lockedLayers'
 import type { Template } from '../templates'
 
 export type DrawMode =
@@ -132,7 +133,7 @@ export const useStore = create<State>((set, get) => ({
         project,
         layers: ensured,
         features,
-        activeLayerId: ensured[0].id,
+        activeLayerId: drawTargetId(ensured, null),
       })
     })().catch((err) => {
       // 실패한 약속을 남기면 재시도가 즉시 같은 오류로 거부된다.
@@ -170,12 +171,15 @@ export const useStore = create<State>((set, get) => ({
     set({
       layers: rest,
       features: features.filter((f) => f.layerId !== id),
-      activeLayerId: activeLayerId === id ? rest[0].id : activeLayerId,
+      activeLayerId: drawTargetId(rest, activeLayerId === id ? null : activeLayerId),
       selectedId: null,
     })
   },
 
-  setActiveLayer: (activeLayerId) => set({ activeLayerId }),
+  // 잠긴 레이어는 그림 전용이라 작업 레이어가 될 수 없다 (스펙 R2).
+  setActiveLayer(id) {
+    if (drawTargetId(get().layers, id) === id) set({ activeLayerId: id })
+  },
 
   reorderLayer(id, dir) {
     const layers = [...get().layers]
