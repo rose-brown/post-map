@@ -35,6 +35,7 @@ node scripts/lead50/top9.ts <projectId> [--dry-run]   # TOP9 사본만 다시 �
 node scripts/lead50/price.ts <projectId> [--dry-run]  # 진입가 구간 레이어 6개 (3/5/6.5/8/12억) + 원본의 entryPrice·ageYears. 거래 블록에서 계산, run.ts 가 끝에서 자동으로 부른다
 node scripts/presets/run.ts <projectId> [--dry-run]   # 필터 버튼 값을 모든 레이어 스키마에 (lead50 run.ts 가 끝에서 부른다, transit 뒤에는 수동). 실행 뒤 앱 탭은 새로고침
 node scripts/transit/run.ts <projectId> <GTFS_DataSet 경로> [--dry-run]   # 지하철 호선 24(역만) + 역세권·선릉/여의도/시청 30분·1시간 레이어. lead50 갱신 뒤 다시 돌린다. 스펙 docs/superpowers/specs/2026-09-29-transit-layers-design.md
+node scripts/isochrone/run.ts <projectId> <GTFS_DataSet 경로> [--dry-run]   # 역삼·여의도·시청 등시선 잠긴 레이어 3개. 독립 실행. 스펙 docs/superpowers/specs/2026-12-09-isochrone-layers-design.md
 ```
 
 스크립트 순서: `lead50/run.ts` 는 끝에서 `top9 → price → presets` 를 알아서 부른다. `price.ts` 만 따로 돌렸으면 `top9.ts`(사본에 새 속성 전달) → `presets/run.ts` 순으로 잇고,
@@ -139,6 +140,17 @@ IndexedDB(`db/db.ts`, Dexie)는 읽기 경로에서 빠졌다. 남은 용도는 
   버튼으로 만든 조건은 `preset: true` 이고 **같은 key 끼리 OR**, 직접 입력 조건·다른 key 는 AND. 구간 버튼의 `between` 은 양끝 포함이라 상한을 데이터 정밀도 한 칸 아래로 둔다
   (진입가 `entryPrice` 는 억 둘째 자리 **내림** — 진입가 구간 레이어 `[하한, 상한)` 과 개수가 같다).
 - 목록이 수천 행이라 `Row` 는 `memo`, `goTo` 는 `useCallback`, 필터는 `useDeferredValue` 로 늦춰 쓴다. 빼면 필터 입력 한 글자에 1초 넘게 걸렸다.
+
+### 잠긴 레이어 — Terra Draw 밖에서 그림으로만 (등시선)
+
+`src/lockedLayers.ts` → `map/MapView.tsx` → `store/useStore.ts` → `scripts/isochrone/run.ts` 를 같이 봐야 보인다. 스펙 `docs/superpowers/specs/2026-12-09-isochrone-layers-design.md`(R1~R8).
+
+- `layer.locked` 인 레이어의 도형은 **Terra Draw 에 올리지 않는다** — 동기화 이펙트에서 숨긴 레이어와 같은 제외 경로. Terra Draw 는 구멍 있는 Polygon·MultiPolygon 을 거부하고, 올리면 클릭을 가로챈다.
+- 대신 GeoJSON 소스 `locked` + 층 `locked-fill`(fill-opacity 0.35)·`locked-line`·`locked-circle` 이 그린다(`lockedFeatureCollection`, 색은 도형 `properties.color` ?? 레이어 색). 클릭 핸들러는 일부러 없다 → 밑의 단지 점 클릭이 그대로 Terra Draw 로 간다. 라벨은 기존 `pointLabels` 가 그린다.
+- 잠긴 레이어 도형은 **필터를 건너뛴다**(`passesFilter`) — 단지에 진입가 필터를 걸어도 띠·역이 남는다.
+- 새 도형의 대상 레이어는 `drawTargetId` — 잠긴 레이어는 활성 레이어가 될 수 없다(첫 잠기지 않은 레이어로). 안 그러면 그린 점이 TD 에서 바로 빠져 사라진 것처럼 보인다.
+- 잠금은 **지도 한정**: 목록 → 정보 페이지 편집·삭제, 레이어 패널 이름·색·삭제는 막지 않는다. 앱에 잠금을 켜고 끄는 UI 는 없다 — 스크립트가 `PATCH layers {locked:true}` 로 켠다(`ensureLayer` 는 `locked:false` 로 만든다).
+- 띠는 turf `isobands` 결과를 **`renest` 로 다시 묶어** 쓴다 — isobands 가 구멍을 엉뚱한 폴리곤에 붙여 시청 80~90분 띠가 시청역을 덮었다(2026-12-09). MapLibre 는 감기 방향으로 껍질·구멍을 가르므로 방향도 맞춘다.
 
 ## 제품 아키텍처 (문서를 읽어야 보이는 부분)
 
@@ -290,3 +302,4 @@ Design Compiler 목업(`<x-dc>` + `text/x-dc` 스크립트)이다. **실행 가�
 - **스키마 밖 숫자 속성은 정보 페이지에서 "비어 있음" 으로 보인다** (`InfoPage` 가 자유 필드를 전부 `type: 'text'` 로 그린다). 스크립트가 만드는 레이어는 스키마에 필드를 넣어 피한다.
 - 목록(`ui/FeatureList.tsx`)은 우측 패널(모바일은 바텀시트)에 상시 뜨고 필터가 붙어 있지만, 정렬·열·CSV 가 있는 **테이블 뷰**(F-70·72~75)는 여전히 Phase 2 다.
 - 레이어 패널의 레이어별 개수는 필터와 무관한 전체 개수다. 걸러진 개수는 목록 헤더(`통과 / 전체`)에만 나온다.
+- **등시선 레이어를 켜면 목록(기록)에 띠 9개·역 600여 개가 같이 뜬다** — 잠금이 지도 한정이라서다(스펙 R7). 두 지역을 같이 켜면 띠가 겹쳐 진해지고 역 라벨이 두 벌 나온다. 한 번에 하나만 보는 게 설계 전제다.
