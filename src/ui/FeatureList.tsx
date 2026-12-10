@@ -7,6 +7,7 @@ import { useBlobUrl } from './Blocks'
 import { MarkerGlyph } from './MarkerPicker'
 import { hasMarker, markerById } from '../map/markers'
 import { activeFilter, filterFields, matches } from '../filter'
+import { matchesBandRange } from '../lockedLayers'
 import { FilterPanel } from './FilterBar'
 
 /**
@@ -71,6 +72,7 @@ export function FeatureList({
   // 입력칸(FilterPanel)은 스토어 값을 바로 쓰고, 수천 행을 다시 그리는 목록은 늦춘 값을 쓴다 —
   // 결과가 크게 바뀌는 입력에서 한 글자에 0.5~1초가 걸렸다 (2026-09-30 실측, dev).
   const filters = useDeferredValue(useStore((s) => s.filters))
+  const bandRange = useStore((s) => s.bandRange)
   const setFilters = useStore((s) => s.setFilters)
   const [filterOpen, setFilterOpen] = useState(false)
   // 필드도 조건도 없을 때만 막는다 — 조건이 남은 채 레이어를 다 끄면 지울 길이 없어진다 (D10).
@@ -84,7 +86,13 @@ export function FeatureList({
   const { rows, total } = useMemo(() => {
     // 동심원 링은 파생 도형이라 목록에 넣지 않는다. 숨긴 레이어의 도형도 뺀다.
     const visible = new Set(layers.filter((l) => l.visible).map((l) => l.id))
-    const list = features.filter((f) => !f.derivedFrom && visible.has(f.layerId))
+    const lockedIds = new Set(layers.filter((l) => l.locked).map((l) => l.id))
+    const list = features.filter(
+      (f) =>
+        !f.derivedFrom &&
+        visible.has(f.layerId) &&
+        (!lockedIds.has(f.layerId) || matchesBandRange(f, bandRange)),
+    )
     // 목록에는 선택 예외가 없다 — 선택 중엔 목록 대신 정보 페이지가 뜬다 (D7).
     const active = activeFilter(filters, layers)
     const passed = active.length ? list.filter((f) => matches(f, active)) : list
@@ -94,7 +102,7 @@ export function FeatureList({
         : b.createdAt.localeCompare(a.createdAt),
     )
     return { rows: sorted, total: list.length }
-  }, [features, layers, sort, filters])
+  }, [features, layers, sort, filters, bandRange])
 
   // Row 가 memo 라서 참조를 고정한다 — 필터 입력마다 바뀌지 않은 행까지 다시 그리면 수천 행에서 입력이 끊긴다.
   const goTo = useCallback((feature: Feature) => {

@@ -46,7 +46,8 @@ test('stationRows: 이름 합치기·최솟값·제목·90분 컷·id 안정', (
   ]
   const rows = stationRows(st, t, 'L', 'P', 'now')
   assert.deepEqual(rows.map((r) => r.title).sort(), ['강남 25분', '시청 0분'])
-  assert.deepEqual(rows.find((r) => r.title === '시청 0분')!.properties, {})
+  assert.deepEqual(rows.find((r) => r.title === '시청 0분')!.properties, { bandValue: 0, bandUnit: '분' })
+  assert.deepEqual(rows.find((r) => r.title === '강남 25분')!.properties, { bandValue: 25, bandUnit: '분' })
   assert.deepEqual(stationRows(st, t, 'L', 'P', 'later').map((r) => r.id), rows.map((r) => r.id))
   assert.ok(rows.every((r) => r.id.startsWith('ftr_iso_ch_stn_') && r.layer_id === 'L'))
   // 최소 역이 바뀌어도 id 유지
@@ -62,6 +63,9 @@ test('bandRows: 역 하나 주변 → 0~10…30~40분 띠, 2km 밖은 칠하지 
   const rows = bandRows(gridMinutes(reachBbox(st), 0.1, idx), t, 'L', 'P', 'now')
   assert.deepEqual(rows.map((r) => r.title), ['역삼 0~10분', '역삼 10~20분', '역삼 20~30분', '역삼 30~40분'])
   assert.equal(rows[0].properties.color, PALETTE[0])
+  assert.equal(rows[0].properties.bandMin, 0)
+  assert.equal(rows[0].properties.bandMax, 10)
+  assert.equal(rows[0].properties.bandUnit, '분')
   assert.equal(rows[0].id, 'ftr_iso_ys_band_0')
   const far = destination([127.0364, 37.5007], 2.3, 0, { units: 'kilometers' })
   assert.ok(rows.every((r) => !booleanPointInPolygon(far, r.geometry as Polygon | MultiPolygon)))

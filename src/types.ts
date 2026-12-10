@@ -49,8 +49,18 @@ export type Properties = Record<string, PropertyValue>
  * 값 자체는 GeoJSON 으로 내보낼 때 같이 나간다.
  *   radius / label — 동심원 링이 쓴다
  *   icon           — 포인트 표시 아이콘 (src/map/markers.ts)
+ *   color / band*  — 잠긴 등치선/등시선 띠·점의 렌더 및 구간 필터 메타데이터
  */
-export const RESERVED_PROPERTY_KEYS = new Set(['radius', 'label', 'icon'])
+export const RESERVED_PROPERTY_KEYS = new Set([
+  'radius',
+  'label',
+  'icon',
+  'color',
+  'bandMin',
+  'bandMax',
+  'bandValue',
+  'bandUnit',
+])
 
 export type BlockType =
   | 'text'
@@ -112,6 +122,8 @@ export interface LayerStyle {
   pointRadius: number
   /** 포인트 크기를 정할 숫자 속성 키. 값에 면적이 비례한다 (src/map/pointSize.ts). 없으면 모두 같은 크기. */
   sizeField?: string
+  /** 레이어 패널 그룹 이름 (지정하지 않으면 이름 패턴으로 자동 그룹핑한다). */
+  group?: string
 }
 
 export interface Layer {

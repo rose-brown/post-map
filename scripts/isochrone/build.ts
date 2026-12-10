@@ -17,8 +17,18 @@ export const NO_VALUE = 9999
 /** NO_VALUE 칸과 맞닿은 가장자리에 생기는 실 같은 조각(폴리곤 단위)을 버리는 면적(㎡). */
 export const MIN_BAND_AREA_M2 = 5000
 
-/** 가까운 띠부터 9색. */
-export const PALETTE: string[] = ['#081d58', '#253494', '#225ea8', '#1d91c0', '#41b6c4', '#7fcdbb', '#a8dcb5', '#d4eeb3', '#f0f9c0']
+/** 인접한 10분 띠가 배경지도 위에서도 뚜렷하게 구분되는 9색 팔레트. */
+export const PALETTE: string[] = [
+  '#dc2626', // 0~10분 (빨강)
+  '#f97316', // 10~20분 (주황)
+  '#facc15', // 20~30분 (노랑)
+  '#16a34a', // 30~40분 (초록)
+  '#0891b2', // 40~50분 (청록)
+  '#2563eb', // 50~60분 (파랑)
+  '#7c3aed', // 60~70분 (보라)
+  '#db2777', // 70~80분 (분홍)
+  '#475569', // 80~90분 (슬레이트)
+]
 
 export const isoLayerName = (t: IsoTarget) => `${t.name}까지 지하철 소요시간`
 
@@ -178,7 +188,7 @@ export function bandRows(
       parent_id: null,
       geometry: { type: 'MultiPolygon', coordinates: parts },
       title: `${t.name} ${lo}~${hi}분`,
-      properties: { color: PALETTE[i] },
+      properties: { color: PALETTE[i], bandMin: lo, bandMax: hi, bandUnit: '분' },
       blocks: [],
       derived_from: null,
       created_at: now,
@@ -207,14 +217,15 @@ export function stationRows(
     const min = list.reduce((a, b) => (b.seconds < a.seconds ? b : a))
     const first = list.map((s) => s.stop.id).sort()[0]
     const [lng, lat] = coord(min.stop)
+    const minutes = Math.round(min.seconds / 60)
     rows.push({
       id: `ftr_iso_${t.code}_stn_${first.slice(STOP_PREFIX.length)}`,
       project_id: projectId,
       layer_id: layerId,
       parent_id: null,
       geometry: { type: 'Point', coordinates: [round6(lng), round6(lat)] },
-      title: `${name} ${Math.round(min.seconds / 60)}분`,
-      properties: {},
+      title: `${name} ${minutes}분`,
+      properties: { bandValue: minutes, bandUnit: '분' },
       blocks: [],
       derived_from: null,
       created_at: now,

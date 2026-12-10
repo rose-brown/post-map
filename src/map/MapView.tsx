@@ -33,11 +33,12 @@ import { useStore, type DrawMode } from '../store/useStore'
 import { vworldBasemap, hasBasemapKey } from '../providers/basemap'
 import { geocoder } from '../providers/geocoding'
 import { uid, type Feature } from '../types'
-import { ringLabelPoints } from './rings'
+import { ringLabelPoints, visibleRings } from './rings'
 import { hasMarker, markerById, markerImageId, pinSvg } from './markers'
 import { DOT_RADIUS, dotRadius, pinScale, pointSizeRatios } from './pointSize'
 import { activeFilter, matches } from '../filter'
 import { lockedFeatureCollection, passesFilter } from '../lockedLayers'
+import { BandFilter } from '../ui/BandFilter'
 
 setWorkerUrl(maplibreWorkerUrl)
 
@@ -109,6 +110,7 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
   const features = useStore((s) => s.features)
   const layers = useStore((s) => s.layers)
   const selectedId = useStore((s) => s.selectedId)
+  const bandRange = useStore((s) => s.bandRange)
   // 레이어 sizeField 로 정한 포인트 크기 비율. 셀렉터 밖에서 파생한다 (CLAUDE.md 함정: 셀렉터 안 파생 금지).
   const sizeRatios = useMemo(() => pointSizeRatios(features, layers), [features, layers])
   // 목록과 같은 활성 조건. 셀렉터 밖에서 파생하고, 입력 반응을 막지 않게 늦춘 값을 쓴다 (FeatureList 와 같은 이유).
@@ -165,14 +167,21 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
         type: 'fill',
         source: 'locked',
         filter: ['==', ['geometry-type'], 'Polygon'], // MultiPolygon 도 'Polygon' 으로 본다
-        paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.35 },
+        paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.42 },
+      })
+      map.addLayer({
+        id: 'locked-line-casing',
+        type: 'line',
+        source: 'locked',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'line-color': '#ffffff', 'line-width': 3.2, 'line-opacity': 0.8 },
       })
       map.addLayer({
         id: 'locked-line',
         type: 'line',
         source: 'locked',
         filter: ['==', ['geometry-type'], 'Polygon'],
-        paint: { 'line-color': ['get', 'color'], 'line-width': 1 },
+        paint: { 'line-color': ['get', 'color'], 'line-width': 1.8, 'line-opacity': 0.95 },
       })
       map.addLayer({
         id: 'locked-circle',
@@ -183,7 +192,7 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
           'circle-color': ['get', 'color'],
           'circle-radius': ['get', 'radius'],
           'circle-stroke-color': '#fff',
-          'circle-stroke-width': 1,
+          'circle-stroke-width': 1.5,
         },
       })
       map.addLayer({
@@ -512,7 +521,7 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
     const labelSource = map.getSource('ringLabels') as GeoJSONSource | undefined
     if (!ringSource || !labelSource) return
 
-    const rings = features.filter((f) => f.derivedFrom?.op === 'ring')
+    const rings = visibleRings(features, layers)
     const colorOf = (layerId: string) =>
       layers.find((l) => l.id === layerId)?.style.color ?? '#2563eb'
 
@@ -619,7 +628,7 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
             !!f.title &&
             layerOf(f.layerId)?.visible !== false &&
             // 잠긴 레이어 역은 필터를 건너뛴다 — "세 곳이 같은 activeFilter" 규칙의 의도적 예외 (스펙 R4).
-            passesFilter(f, lockedIds, selectedId, activeConditions),
+            passesFilter(f, lockedIds, selectedId, activeConditions, bandRange),
         )
         .map((f) => ({
           type: 'Feature' as const,
@@ -627,7 +636,7 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
           properties: { title: f.title, order: layerOf(f.layerId)?.order ?? 0 },
         })),
     })
-  }, [features, layers, mapReady, activeConditions, selectedId])
+  }, [features, layers, mapReady, activeConditions, selectedId, bandRange])
 
   /* ---------------- 잠긴 레이어 그림 ---------------- */
   // 필터와 무관하게 보이는 잠긴 레이어 전부를 그린다 (스펙 R4).
@@ -635,8 +644,8 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
     const map = mapRef.current
     if (!map || !mapReady) return
     const source = map.getSource('locked') as GeoJSONSource | undefined
-    source?.setData(lockedFeatureCollection(features, layers))
-  }, [features, layers, mapReady])
+    source?.setData(lockedFeatureCollection(features, layers, bandRange))
+  }, [features, layers, mapReady, bandRange])
 
   /* ---------------- 아이콘·색 반영 ---------------- */
   // 스타일 콜백은 Terra Draw 가 들고 있는 properties 를 본다. 스토어만 고치면 다시 칠해지지 않는다.
@@ -676,6 +685,7 @@ export function MapView({ onMapReady }: { onMapReady?: (m: MapLibreMap) => void 
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" data-testid="map" />
+      <BandFilter />
       {!hasBasemapKey && (
         <div className="absolute left-3 top-3 z-10 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           VITE_VWORLD_KEY 가 없어 배경지도가 비어 있습니다. <code>.env</code> 를 확인하세요.

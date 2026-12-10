@@ -70,12 +70,15 @@ interface State {
   addressHints: Record<string, string>
   /** 목록·지도 필터 조건 (스펙 2026-09-30 D1). 저장하지 않는다 — 새로고침하면 사라진다. */
   filters: FilterCond[]
+  /** 잠긴 띠 레이어의 구간 필터 [min, max]. 저장하지 않는다. */
+  bandRange: [number, number] | null
 
   init(projectId: string): Promise<void>
   setDrawMode(m: DrawMode): void
   setBasemap(id: string): void
   select(id: string | null): void
   setFilters(filters: FilterCond[]): void
+  setBandRange(bandRange: [number, number] | null): void
 
   addLayer(name?: string): void
   updateLayer(id: string, patch: Partial<Layer>): void
@@ -118,6 +121,7 @@ export const useStore = create<State>((set, get) => ({
   basemapId: 'Base',
   addressHints: {},
   filters: [],
+  bandRange: null,
 
   async init(projectId: string) {
     if (initPromise) return initPromise
@@ -147,6 +151,7 @@ export const useStore = create<State>((set, get) => ({
   setBasemap: (basemapId) => set({ basemapId }),
   select: (selectedId) => set({ selectedId }),
   setFilters: (filters) => set({ filters }),
+  setBandRange: (bandRange) => set({ bandRange }),
 
   addLayer(name) {
     const { project, layers } = get()
