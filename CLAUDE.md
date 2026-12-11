@@ -90,7 +90,7 @@ rm src/__gate.ts
   이 동기화는 "한 번만 올린다"가 아니라 **매번 빠진 것을 채우는** 방식이어야 한다.
 - **동심원 링은 Terra Draw 에 넣지 않는다.** 파생 도형이라 편집 대상이 아니고,
   `rings` / `ringLabels` 라는 별도 MapLibre GeoJSON 소스로 그린다. 그래서 TD 에 올릴 때는 항상
-  `!f.derivedFrom` 으로 거른다.
+  `!f.derivedFrom` 으로 거르고, 지도에 그릴 때는 `visibleRings` (`map/rings.ts`) 로 보이는 레이어의 링만 추린다.
 - 링은 `parentId` 로 중심 point 를 참조한다. 중심을 지우면 `removeFeature` 가 cascade 로 같이 지우고,
   중심을 끌면 `change` 핸들러가 링을 다시 그린다.
 
@@ -146,11 +146,16 @@ IndexedDB(`db/db.ts`, Dexie)는 읽기 경로에서 빠졌다. 남은 용도는 
 `src/lockedLayers.ts` → `map/MapView.tsx` → `store/useStore.ts` → `scripts/isochrone/run.ts` 를 같이 봐야 보인다. 스펙 `docs/superpowers/specs/2026-12-09-isochrone-layers-design.md`(R1~R8).
 
 - `layer.locked` 인 레이어의 도형은 **Terra Draw 에 올리지 않는다** — 동기화 이펙트에서 숨긴 레이어와 같은 제외 경로. Terra Draw 는 구멍 있는 Polygon·MultiPolygon 을 거부하고, 올리면 클릭을 가로챈다.
-- 대신 GeoJSON 소스 `locked` + 층 `locked-fill`(fill-opacity 0.35)·`locked-line`·`locked-circle` 이 그린다(`lockedFeatureCollection`, 색은 도형 `properties.color` ?? 레이어 색). 클릭 핸들러는 일부러 없다 → 밑의 단지 점 클릭이 그대로 Terra Draw 로 간다. 라벨은 기존 `pointLabels` 가 그린다.
-- 잠긴 레이어 도형은 **필터를 건너뛴다**(`passesFilter`) — 단지에 진입가 필터를 걸어도 띠·역이 남는다.
+- 대신 GeoJSON 소스 `locked` + 층 `locked-fill`(fill-opacity 0.42)·`locked-line-casing`(흰색 외곽선)·`locked-line`·`locked-circle` 이 그린다(`lockedFeatureCollection`, 색은 도형 `properties.color` ?? 레이어 색). 클릭 핸들러는 일부러 없다 → 밑의 단지 점 클릭이 그대로 Terra Draw 로 간다. 라벨은 기존 `pointLabels` 가 그린다.
+- 잠긴 레이어 도형은 **일반 속성 필터를 건너뛰지만(`passesFilter`), 구간 필터(`bandRange`, 미저장)는 따른다** — 단지에 진입가 필터를 걸어도 띠·역이 남고, 반대로 `ui/BandFilter.tsx` 바 차트·슬라이더(`extractBandBins`, `matchesBandRange`)로 `bandMin`/`bandMax`/`bandValue`/`bandUnit` (`RESERVED_PROPERTY_KEYS` 포함) 기반 구간만 좁히면 `locked` 소스·`pointLabels`·`FeatureList` 가 같이 걸러진다.
 - 새 도형의 대상 레이어는 `drawTargetId` — 잠긴 레이어는 활성 레이어가 될 수 없다(첫 잠기지 않은 레이어로). 안 그러면 그린 점이 TD 에서 바로 빠져 사라진 것처럼 보인다.
 - 잠금은 **지도 한정**: 목록 → 정보 페이지 편집·삭제, 레이어 패널 이름·색·삭제는 막지 않는다. 앱에 잠금을 켜고 끄는 UI 는 없다 — 스크립트가 `PATCH layers {locked:true}` 로 켠다(`ensureLayer` 는 `locked:false` 로 만든다).
 - 띠는 turf `isobands` 결과를 **`renest` 로 다시 묶어** 쓴다 — isobands 가 구멍을 엉뚱한 폴리곤에 붙여 시청 80~90분 띠가 시청역을 덮었다(2026-12-09). MapLibre 는 감기 방향으로 껍질·구멍을 가르므로 방향도 맞춘다.
+
+### 레이어 그룹핑과 표시 상태 (`src/layerGroups.ts` · `ui/LayerPanel.tsx`)
+
+- `groupLayers` 는 도메인 용어 없이(`불변 규칙 6`) `LayerStyle.group` 또는 레이어 이름의 공백·괄호 패턴 빈도(2개 이상 모인 접두/접미)로 유사 레이어를 묶고, 단독·기본 이름(`레이어 N`)은 `일반` 으로 분류한다.
+- `LayerPanel` 상단에는 현재 켜진 레이어만 모아 `표시 중` 섹션으로 고정하고, 각 행은 켜짐(`visible`) 여부와 그리기 대상(`activeLayerId`)·잠금(`locked`)을 배경·좌측 색 막대·굵은 글씨·배지로 구분한다.
 
 ## 제품 아키텍처 (문서를 읽어야 보이는 부분)
 
